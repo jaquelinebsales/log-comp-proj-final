@@ -1,0 +1,7 @@
+joblib
+numpy
+openai
+pandas
+pydantic
+scikit-learn
+z3-solver

@@ -1,0 +1,9 @@
+# Ambiente virtual e bytecode do Python
+/.venv/
+__pycache__/
+*.pyc
+
+# Dataset baixado e artefatos gerados pelo projeto
+/credit_risk_dataset.csv
+*.joblib
+/regras_credito.smt2

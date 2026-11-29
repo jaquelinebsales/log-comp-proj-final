@@ -1,93 +1,79 @@
-# Sistema para Análise de Risco de Crédito com LLM e Z3
+# Análise de risco de crédito com LLM e Z3
 
-Trabalho prático da disciplina de **Lógica para Computação**. O projeto propõe um sistema que interpreta solicitações de empréstimo em linguagem natural, consulta um modelo de decisão no Z3 e explica os resultados ao usuário. O objetivo é investigar como combinar a flexibilidade de uma LLM com a verificação formal de restrições.
+Trabalho prático de Lógica para Computação. O terminal aceita perguntas em português. A LLM extrai os dados e redige uma resposta, enquanto o Z3 determina o resultado a partir de uma árvore de decisão treinada com o Credit Risk Dataset. Neste projeto, `loan_status = 0` representa aprovação pelo modelo e `loan_status = 1` representa negação.
 
-O repositório está na etapa de documentação. As seções abaixo descrevem os requisitos e o comportamento esperado do sistema.
+## 1. Prepare o ambiente
 
-## Dataset
-
-O projeto utiliza o **Credit Risk Dataset**, com 32.581 registros e 12 colunas. O alvo do treinamento é `loan_status`. Para fins do trabalho, a previsão de ausência de inadimplência (`0`) corresponde à aprovação, e a previsão de inadimplência (`1`) corresponde à negação.
-
-[Kaggle — fonte original](https://www.kaggle.com/datasets/laotse/credit-risk-dataset) · [Download direto do CSV](https://raw.githubusercontent.com/mahesh735-ai/Loan-Default-Risk-Prediction/main/credit_risk_dataset.csv)
-
-| Coluna | Descrição |
-| --- | --- |
-| `person_age` | Idade do solicitante |
-| `person_income` | Renda anual |
-| `person_home_ownership` | Situação de moradia |
-| `person_emp_length` | Tempo de emprego em anos |
-| `loan_intent` | Finalidade do empréstimo |
-| `loan_grade` | Classificação de risco de crédito |
-| `loan_amnt` | Valor do empréstimo |
-| `loan_int_rate` | Taxa de juros |
-| `loan_percent_income` | Razão entre o valor do empréstimo e a renda anual |
-| `cb_person_default_on_file` | Indicador de histórico de inadimplência |
-| `cb_person_cred_hist_length` | Tempo de histórico de crédito em anos |
-| `loan_status` | Alvo do modelo, com `0` para ausência de inadimplência e `1` para inadimplência |
-
-## Como o sistema deve funcionar
-
-1. **Treinamento.** Remover registros com valores ausentes em qualquer atributo, separar os dados em 80% para treino e 20% para teste, treinar um `DecisionTreeClassifier` do scikit-learn com profundidade limitada e avaliar o classificador no conjunto de teste.
-2. **Conversão para Z3.** Percorrer a árvore treinada e gerar automaticamente uma implicação para cada caminho da raiz até uma folha. O antecedente reúne as condições do caminho com uma conjunção, e o consequente fixa a classe da folha. As fórmulas devem cobrir todos os caminhos e preservar o comportamento da árvore, inclusive nos limiares dos cortes.
-3. **Interpretação e resposta.** A LLM extrai a intenção e os atributos fornecidos pelo usuário em formato estruturado. O Z3 verifica as classificações possíveis ou calcula uma solução, conforme a consulta. A LLM apresenta o resultado em linguagem natural com base no retorno do solver.
-
-Exemplo ilustrativo de uma regra extraída de uma árvore. Os cortes do sistema serão obtidos do modelo treinado.
-
-```text
-(person_income > 50000 ∧ loan_amnt ≤ 15000 ∧ cb_person_default_on_file = N)
-    → (loan_status = 0)
-```
-
-## Consultas e cenários de demonstração
-
-Para executar a análise de uma solicitação em linguagem natural, instale as dependências,
-configure `OPENAI_API_KEY` no ambiente e execute:
+Execute os comandos na raiz do repositório, em Bash, com Python 3.10 ou superior.
 
 ```bash
-python3 -m pip install -r requirements.txt
-python3 treinar_arvore.py "/caminho/para/credit_risk_dataset.csv"
-python3 consultar_credito.py modelo_arvore.joblib
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+curl -fL 'https://raw.githubusercontent.com/mahesh735-ai/Loan-Default-Risk-Prediction/main/credit_risk_dataset.csv' -o credit_risk_dataset.csv
 ```
 
-O programa mantém os dados na sessão para aceitar complementos, explicar uma negativa
-e consultar o maior valor aprovado. Digite `/nova` para limpar os dados e começar uma
-solicitação independente. A otimização mantém os outros atributos independentes fixos
-e busca valores em centavos. Para renda positiva, a proporção é recalculada a cada
-valor considerado. Na busca de alternativas, o Z3 minimiza a quantidade de atributos
-independentes já informados que precisam mudar.
+O CSV tem 32.581 registros e 12 colunas. Se preferir baixar pelo navegador, salve o arquivo na raiz com o nome `credit_risk_dataset.csv`. [Fonte original no Kaggle](https://www.kaggle.com/datasets/laotse/credit-risk-dataset) · [Download direto do CSV](https://raw.githubusercontent.com/mahesh735-ai/Loan-Default-Risk-Prediction/main/credit_risk_dataset.csv)
 
-A API da OpenAI recebe o texto para extração e o resultado estruturado do Z3 para
-redigir a resposta. É possível selecionar o modelo da LLM com `--modelo-llm` ou com
-a variável `OPENAI_MODEL`.
+## 2. Treine e exporte as regras
 
-| Consulta | Exemplo de entrada | Comportamento esperado |
-| --- | --- | --- |
-| Análise de solicitação | “Tenho 32 anos, renda anual de 78 mil, trabalho há cinco anos e quero um empréstimo pessoal de 15 mil. Nunca tive inadimplência.” | Verificar quais classes são compatíveis com os dados. Informar a decisão se houver uma única classe possível ou pedir dados adicionais se ambas forem possíveis. |
-| Solicitação incompleta | “Tenho 28 anos e quero solicitar 20 mil para estudar.” | Consultar o Z3 para aprovação e negação com os dados disponíveis. Se ambas forem possíveis, indicar que faltam informações e pedir dados que ajudem a determinar a classe. |
-| Explicação e contrafactual | “Meu empréstimo foi negado. Por quê? O que teria de mudar para ser aprovado?” | Explicar a negativa com as condições do modelo e buscar uma alternativa válida com classe `0`, indicando os atributos que mudariam e seus novos valores. |
-| Otimização | “Tenho renda anual de 60 mil, 30 anos e nunca tive inadimplência. Qual é o maior empréstimo pessoal que posso solicitar?” | Obter os dados adicionais necessários, fixar os demais atributos independentes e maximizar o valor do empréstimo entre as soluções aprovadas. Recalcular a proporção do empréstimo sobre a renda. |
+```bash
+python treinar_arvore.py credit_risk_dataset.csv
+python converter_arvore_z3.py modelo_arvore.joblib > regras_credito.smt2
+```
 
-## Restrições de consistência
+O treinamento remove linhas com valores ausentes, recalcula a proporção empréstimo/renda para rendas positivas e separa os dados em 80% para treino e 20% para teste, com estratificação e semente 42. A saída mostra a profundidade, a acurácia, a matriz de confusão, a precisão, a revocação e o F1 no teste. A profundidade padrão é 4. Use `--profundidade` e `--saida` para ajustar o limite e o destino do modelo.
 
-- Os atributos numéricos vão de zero ao maior valor observado no CSV após a limpeza. O teto da proporção também considera a razão exata entre valor e renda de cada registro com renda positiva.
-- Os atributos categóricos usam os valores observados no CSV após a limpeza.
-- Para renda anual positiva, toda consulta deve preservar a relação `loan_percent_income = loan_amnt / person_income`, inclusive em contrafactuais e na otimização.
-- Dados incompatíveis com os domínios ou com as relações entre atributos devem gerar uma resposta que identifique pelo menos uma restrição violada.
+O arquivo `modelo_arvore.joblib` guarda o pré-processamento, a árvore e os domínios. A exportação SMT-LIB é opcional para usar o terminal. Ela reúne os domínios, a relação entre valor e renda e uma implicação por folha. Os cortes numéricos preservam os arredondamentos que ocorrem na predição do scikit-learn. Execute novamente o treinamento para aplicar a preparação e os limites atuais a um modelo antigo.
 
-O treinamento salva os domínios junto com a árvore. Treine novamente modelos salvos antes
-desta mudança para aplicar os limites observados no CSV.
+## 3. Configure a LLM local
+
+O projeto usa Ollama com o modelo padrão `qwen2.5:3b`. O download do modelo ocupa cerca de 1,9 GB. Depois da instalação das dependências e dos downloads iniciais, todas as consultas rodam localmente, sem internet, chave de API ou assinatura. [Modelo Qwen2.5 3B](https://ollama.com/library/qwen2.5:3b) · [Instalação do Ollama no Linux](https://docs.ollama.com/linux)
+
+No Linux, instale o Ollama uma vez.
+
+```bash
+curl -fsSL https://ollama.com/install.sh | sh
+```
+
+Verifique se o instalador já iniciou o serviço com `curl -fsS http://127.0.0.1:11434/api/tags`. Se a conexão falhar, execute o comando abaixo e deixe esse terminal aberto.
+
+```bash
+OLLAMA_NO_CLOUD=1 ollama serve
+```
+
+Se o Ollama já estiver rodando como serviço, você pode desativar os recursos de nuvem na configuração do serviço. [Modo somente local do Ollama](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
+
+Em outro terminal, na raiz do repositório, baixe o modelo e abra o programa.
+
+```bash
+ollama pull qwen2.5:3b
+source .venv/bin/activate
+python consultar_credito.py modelo_arvore.joblib
+```
+
+Para trocar o modelo, baixe a versão local desejada com `ollama pull NOME` e execute `python consultar_credito.py modelo_arvore.joblib --modelo-llm NOME`. A variável `OLLAMA_MODEL` também permite escolher o modelo. A primeira resposta pode demorar enquanto o Ollama carrega o modelo na memória.
+
+Digite uma mensagem por vez. O programa mantém os atributos já informados para aceitar complementos e perguntas sobre a solicitação atual. Digite `/nova` para limpar a sessão ou pressione Enter em uma linha vazia para sair. O Ollama recebe o texto em `127.0.0.1`, devolve os atributos em JSON e redige a explicação a partir do resultado oficial do Z3. [Respostas estruturadas no Ollama](https://docs.ollama.com/capabilities/structured-outputs)
+
+## 4. Demonstre as consultas
+
+1. **Análise.** Digite “Tenho 30 anos, renda anual de 60 mil, moro de aluguel, trabalho há cinco anos e nunca tive inadimplência. Quero 9 mil para fins pessoais, com grau A e taxa de 8%.” Com o treinamento padrão, o Z3 retorna aprovação.
+2. **Informações incompletas.** Digite `/nova` e depois “Tenho 28 anos e quero 20 mil para estudar.” O Z3 verifica se ambas as classes são possíveis e, nesse caso, o programa pede informações adicionais.
+3. **Negativa e contrafactual.** Digite `/nova`, repita o perfil do primeiro exemplo e troque o valor solicitado para 30 mil. Após a negativa, digite “Por que foi negado e o que teria de mudar para ser aprovado?” O programa mostra os caminhos de negação compatíveis com os dados. Quando existe uma alternativa aprovada, o Z3 minimiza a quantidade de atributos independentes já informados que precisam mudar.
+4. **Otimização.** Na mesma sessão, digite “Qual o maior valor que posso solicitar mantendo meus demais dados?” O programa fixa os dados informados, pede os atributos da árvore que ainda faltarem e maximiza o valor em centavos. Com o perfil do primeiro exemplo, o máximo encontrado é **18.302,54**.
+5. **Inconsistência.** Digite `/nova` e depois “Minha renda anual é 60 mil, quero 9 mil e o empréstimo corresponde a 20% da minha renda.” O Z3 aponta a relação violada, pois 9 mil sobre 60 mil corresponde a 15%.
+
+## Domínios e interpretação
+
+- Os campos numéricos vão de zero até o maior valor observado após a limpeza. O valor solicitado começa no menor valor positivo observado.
+- Para renda positiva, o Z3 exige `loan_percent_income = loan_amnt / person_income`. Para renda zero, a proporção fica sujeita ao seu domínio numérico. Os juros são informados em pontos percentuais, como `8` para 8%, e a proporção é expressa como fração, como `0,15` para 15%.
+- As categorias são as observadas no CSV. Exemplos incluem `RENT` (aluguel), `PERSONAL` (empréstimo pessoal), grau `A` e `N` (sem histórico de inadimplência).
+- Se ambas as classes forem satisfatíveis, a solicitação é indeterminada com os dados atuais. Se os dados forem incompatíveis, o Z3 identifica as restrições em conflito. Se o solver não concluir uma consulta, o terminal informa isso.
 
 ## Entrega e apresentação
 
-A entrega deve incluir o código-fonte e o link do vídeo da apresentação no YouTube. O vídeo pode ser não listado, desde que seja acessível pelo link.
-
-Os slides e a demonstração devem contemplar
-
-1. Preparação do dataset, treinamento e avaliação no conjunto de teste.
-2. Conversão automática dos caminhos da árvore em fórmulas do Z3.
-3. Integração da LLM com o sistema de análise.
-4. Demonstração dos quatro tipos de consulta.
-5. Justificativa das principais decisões de implementação e de modelagem lógica.
+Inclua o código-fonte e o link do vídeo no YouTube. O vídeo pode ser não listado. Use os slides para mostrar a preparação dos dados e as métricas de teste, a conversão por folha, a integração com a LLM e as decisões de modelagem. Demonstre os quatro tipos de consulta no terminal.
 
 **Vídeo da apresentação** — link a incluir na entrega.
 

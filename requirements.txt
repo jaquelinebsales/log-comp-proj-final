@@ -1,6 +1,5 @@
 joblib
 numpy
-openai
 pandas
 pydantic
 scikit-learn

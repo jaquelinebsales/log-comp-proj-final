@@ -14,7 +14,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
 from sklearn.tree import DecisionTreeClassifier
 
-
+#Divisão entre variáveis target, categoricas e numericas
 ALVO = "loan_status"
 CATEGORICAS = [
     "person_home_ownership",
@@ -50,6 +50,14 @@ def treinar(caminho_dataset: Path, caminho_modelo: Path, profundidade: int) -> N
     atributos[NUMERICAS] = atributos[NUMERICAS].apply(pd.to_numeric)
     if not np.isfinite(atributos[NUMERICAS].to_numpy(dtype=float)).all():
         raise ValueError("Os atributos numéricos do CSV devem ser finitos.")
+    renda_positiva = atributos["person_income"] > 0
+    pares = atributos.loc[renda_positiva, ["loan_amnt", "person_income"]]
+    proporcoes = [
+        Fraction(str(valor)) / Fraction(str(renda))
+        for valor, renda in pares.itertuples(index=False, name=None)
+    ]
+    # A árvore recebe a mesma razão usada nas consultas, sem o arredondamento do CSV.
+    atributos.loc[renda_positiva, "loan_percent_income"] = list(map(float, proporcoes))
     x_treino, x_teste, y_treino, y_teste = train_test_split(
         atributos, alvo, test_size=0.2, random_state=42, stratify=alvo
     )
@@ -68,12 +76,14 @@ def treinar(caminho_dataset: Path, caminho_modelo: Path, profundidade: int) -> N
     modelo.limites_numericos_ = {
         nome: (0, str(max(0, atributos[nome].max()))) for nome in NUMERICAS
     }
-    # O CSV pode registrar a proporção arredondada. O domínio também deve
-    # comportar a razão exata dos pares de renda e valor observados.
+    valor_minimo = atributos.loc[atributos["loan_amnt"] > 0, "loan_amnt"].min()
+    if pd.isna(valor_minimo):
+        raise ValueError("O CSV deve conter valores de empréstimo positivos.")
+    modelo.limites_numericos_["loan_amnt"] = (
+        str(valor_minimo), modelo.limites_numericos_["loan_amnt"][1]
+    )
     teto_proporcao = Fraction(modelo.limites_numericos_["loan_percent_income"][1])
-    pares = atributos.loc[atributos["person_income"] > 0, ["loan_amnt", "person_income"]]
-    for valor, renda in pares.itertuples(index=False, name=None):
-        teto_proporcao = max(teto_proporcao, Fraction(str(valor)) / Fraction(str(renda)))
+    teto_proporcao = max(teto_proporcao, max(proporcoes, default=0))
     modelo.limites_numericos_["loan_percent_income"] = (0, str(teto_proporcao))
     previsoes = modelo.predict(x_teste)
 

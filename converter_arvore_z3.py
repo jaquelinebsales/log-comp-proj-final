@@ -66,18 +66,23 @@ def restricoes_dominio(atributos, categorias, limites):
         "com renda positiva, a proporção deve ser igual ao valor do empréstimo dividido pela renda anual",
     )
 
+
 def condicao_numerica(variavel, limiar):
-    """Expressa em aritmética real o corte após o arredondamento para float32."""
+    """Expressa o corte após a conversão da entrada de float64 para float32."""
     inferior = np.float32(limiar)
     if float(inferior) > limiar:
         inferior = np.nextafter(inferior, np.float32(-np.inf))
     superior = np.nextafter(inferior, np.float32(np.inf))
 
-    # A fronteira fica entre os dois float32 vizinhos. No empate, vence o par.
-    fronteira = (float(inferior) + float(superior)) / 2
-    racional = Fraction(fronteira)
-    corte = z3.RealVal(f"{racional.numerator}/{racional.denominator}")
-    if np.float32(fronteira) == inferior:
+    meio = (float(inferior) + float(superior)) / 2
+    # Um real vira float64 antes de a árvore convertê-lo para float32.
+    if np.float32(meio) == inferior:
+        ultimo_esquerdo, primeiro_direito = meio, np.nextafter(meio, np.inf)
+    else:
+        ultimo_esquerdo, primeiro_direito = np.nextafter(meio, -np.inf), meio
+    fronteira = (Fraction(float(ultimo_esquerdo)) + Fraction(float(primeiro_direito))) / 2
+    corte = z3.RealVal(str(fronteira))
+    if float(fronteira) == ultimo_esquerdo:
         return variavel <= corte
     return variavel < corte
 

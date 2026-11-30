@@ -12,7 +12,7 @@ from sklearn.metrics import accuracy_score, classification_report, confusion_mat
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder
-from sklearn.tree import DecisionTreeClassifier
+from sklearn.tree import DecisionTreeClassifier, plot_tree
 
 #Divisão entre variáveis target, categoricas e numericas
 ALVO = "loan_status"
@@ -97,6 +97,26 @@ def treinar(caminho_dataset: Path, caminho_modelo: Path, profundidade: int) -> N
 
     joblib.dump(modelo, caminho_modelo)
     print(f"Modelo e pré-processamento salvos em {caminho_modelo}")
+
+    from matplotlib import pyplot as plt
+
+    campos = [
+        nome.split("__", 1)[1] for nome in preprocessamento.get_feature_names_out()
+    ]
+    _, eixo = plt.subplots(figsize=(20, 9), layout="constrained")
+    plot_tree(
+        arvore,
+        feature_names=campos,
+        class_names=["Aprovado", "Negado"],
+        filled=True,
+        rounded=True,
+        impurity=False,
+        precision=4,
+        fontsize=8,
+        ax=eixo,
+    )
+    eixo.set_title("Árvore de decisão de crédito", fontsize=18, pad=16)
+    plt.show()
 
 
 def main() -> None:

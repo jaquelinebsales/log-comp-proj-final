@@ -61,9 +61,10 @@ def restricoes_dominio(atributos, categorias, limites):
     renda = atributos["person_income"]
     valor = atributos["loan_amnt"]
     proporcao = atributos["loan_percent_income"]
+    yield renda > 0, "a renda anual deve ser maior que zero para calcular a proporção"
     yield (
-        z3.Implies(renda > 0, proporcao * renda == valor),
-        "com renda positiva, a proporção deve ser igual ao valor do empréstimo dividido pela renda anual",
+        proporcao * renda == valor,
+        "a proporção calculada é o valor do empréstimo dividido pela renda anual",
     )
 
 

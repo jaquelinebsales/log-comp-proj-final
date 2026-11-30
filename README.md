@@ -17,6 +17,8 @@ O CSV tem 32.581 registros e 12 colunas. Se preferir baixar pelo navegador, salv
 
 ## 2. Treine e exporte as regras
 
+**Ao terminar o treinamento, uma janela do Matplotlib exibirá a árvore de decisão treinada.** Feche a janela para voltar ao terminal e executar o comando de exportação.
+
 ```bash
 python treinar_arvore.py credit_risk_dataset.csv
 python converter_arvore_z3.py modelo_arvore.joblib > regras_credito.smt2
@@ -62,12 +64,12 @@ Digite uma mensagem por vez. O programa mantém os atributos já informados para
 2. **Informações incompletas.** Digite `/nova` e depois “Tenho 28 anos e quero 20 mil para estudar.” O Z3 verifica se ambas as classes são possíveis e, nesse caso, o programa pede informações adicionais.
 3. **Negativa e contrafactual.** Digite `/nova`, repita o perfil do primeiro exemplo e troque o valor solicitado para 30 mil. Após a negativa, digite “Por que foi negado e o que teria de mudar para ser aprovado?” O programa mostra os caminhos de negação compatíveis com os dados. Quando existe uma alternativa aprovada, o Z3 minimiza a quantidade de atributos independentes já informados que precisam mudar.
 4. **Otimização.** Na mesma sessão, digite “Qual o maior valor que posso solicitar mantendo meus demais dados?” O programa fixa os dados informados, pede os atributos da árvore que ainda faltarem e maximiza o valor em centavos. Com o perfil do primeiro exemplo, o máximo encontrado é **18.302,54**.
-5. **Inconsistência.** Digite `/nova` e depois “Minha renda anual é 60 mil, quero 9 mil e o empréstimo corresponde a 20% da minha renda.” O Z3 aponta a relação violada, pois 9 mil sobre 60 mil corresponde a 15%.
+5. **Proporção automática.** Digite `/nova` e depois “Minha renda anual é 60 mil e quero 9 mil.” O sistema usa a proporção calculada de 15% e pode pedir outros dados do perfil.
 
 ## Domínios e interpretação
 
 - Os campos numéricos vão de zero até o maior valor observado após a limpeza. O valor solicitado começa no menor valor positivo observado.
-- Para renda positiva, o Z3 exige `loan_percent_income = loan_amnt / person_income`. Para renda zero, a proporção fica sujeita ao seu domínio numérico. Os juros são informados em pontos percentuais, como `8` para 8%, e a proporção é expressa como fração, como `0,15` para 15%.
+- A renda anual deve ser positiva. O Z3 calcula `loan_percent_income = loan_amnt / person_income` a partir da renda anual e do valor do empréstimo. Os juros são informados em pontos percentuais, como `8` para 8%, e a proporção calculada é expressa como fração, como `0,15` para 15%.
 - As categorias são as observadas no CSV. Exemplos incluem `RENT` (aluguel), `PERSONAL` (empréstimo pessoal), grau `A` e `N` (sem histórico de inadimplência).
 - Se ambas as classes forem satisfatíveis, a solicitação é indeterminada com os dados atuais. Se os dados forem incompatíveis, o Z3 identifica as restrições em conflito. Se o solver não concluir uma consulta, o terminal informa isso.
 

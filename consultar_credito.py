@@ -27,6 +27,53 @@ ENDERECO_OLLAMA = "http://127.0.0.1:11434/api/chat"
 CAMPOS_DE_ENTRADA = {
     nome: descricao for nome, descricao in CAMPOS.items() if nome != "loan_percent_income"
 }
+CATEGORIAS_EM_PORTUGUES = {
+    "person_home_ownership": {
+        "RENT": "aluguel", "OWN": "imóvel próprio", "MORTGAGE": "imóvel hipotecado",
+        "OTHER": "outra situação",
+    },
+    "loan_intent": {
+        "PERSONAL": "fins pessoais", "EDUCATION": "educação", "MEDICAL": "despesas médicas",
+        "VENTURE": "empreendimento", "HOMEIMPROVEMENT": "reforma da casa",
+        "DEBTCONSOLIDATION": "consolidação de dívidas",
+    },
+    "cb_person_default_on_file": {"Y": "sim", "N": "não"},
+}
+
+
+def descrever_condicao(condicao):
+    invertida = False
+    while z3.is_not(condicao):
+        invertida = not invertida
+        condicao = condicao.arg(0)
+
+    esquerda, direita = condicao.children()
+    operador = "==" if z3.is_eq(condicao) else str(condicao.decl())
+    if esquerda.decl().kind() != z3.Z3_OP_UNINTERPRETED:
+        esquerda, direita = direita, esquerda
+        operador = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "=="}[operador]
+    if invertida:
+        operador = {"<": ">=", "<=": ">", ">": "<=", ">=": "<", "==": "!="}[operador]
+    comparacao = {
+        "<": "menor que", "<=": "menor ou igual a", ">": "maior que",
+        ">=": "maior ou igual a", "==": "igual a", "!=": "diferente de",
+    }[operador]
+
+    nome = str(esquerda)
+    campo = CAMPOS[nome].split(" (", 1)[0]
+    if z3.is_string_value(direita):
+        valor = direita.as_string()
+        valor = CATEGORIAS_EM_PORTUGUES.get(nome, {}).get(valor, valor)
+        return f"{campo} {comparacao} {valor}"
+
+    unidade = ""
+    if nome == "loan_percent_income":
+        direita = z3.simplify(direita * 100)
+        unidade = "%"
+    decimal = direita.as_decimal(8)
+    valor = decimal.rstrip("?").replace(".", ",")
+    aproximacao = " (limiar aproximado)" if decimal.endswith("?") else ""
+    return f"{campo} {comparacao} {valor}{unidade}{aproximacao}"
 
 
 class ErroOllama(RuntimeError):
@@ -149,7 +196,10 @@ class ConsultaCredito:
         solver, erro = self.preparar(valores)
         if erro:
             return erro
-        return self.classificar(solver, valores)
+        decisao = self.classificar(solver, valores)
+        if decisao == {"estado": "decisao", "classe": 1}:
+            return self.explicar_negativa(solver)
+        return decisao
 
     def classificar(self, solver, valores):
         classes = []
@@ -172,27 +222,32 @@ class ConsultaCredito:
         }
 
     def explicar(self, valores):
-        solver, erro = self.preparar(valores)
-        if erro:
-            return erro
-        decisao = self.classificar(solver, valores)
-        if decisao != {"estado": "decisao", "classe": 1}:
-            return decisao
+        resultado = self.consultar(valores)
+        if resultado["estado"] == "explicacao":
+            resultado["alternativa"] = self.buscar_alternativa(valores)
+        return resultado
 
+    def explicar_negativa(self, solver):
+        # A última verificação da classificação confirmou a classe 1.
+        exemplo = solver.model()
         caminhos = []
+        verificacao_incompleta = False
         for regra in self.regras:
             if not regra.arg(1).eq(self.alvo == 1):
                 continue
             caminho = regra.arg(0)
-            estado = solver.check(caminho)
+            if z3.is_true(exemplo.eval(caminho, model_completion=True)):
+                estado = z3.sat
+            else:
+                estado = solver.check(caminho)
             if estado == z3.unknown:
-                return {"estado": "indeterminado"}
+                verificacao_incompleta = True
             if estado == z3.sat:
-                caminhos.append([str(z3.simplify(condicao)) for condicao in caminho.children()])
+                caminhos.append([descrever_condicao(condicao) for condicao in caminho.children()])
         return {
             "estado": "explicacao",
             "caminhos_de_negacao_possiveis": caminhos,
-            "alternativa": self.buscar_alternativa(valores),
+            "verificacao_incompleta": verificacao_incompleta,
         }
 
     def buscar_alternativa(self, valores):
@@ -338,13 +393,23 @@ def resultado_oficial(resultado):
     if estado == "incompativel":
         return "Dados incompatíveis. " + ". ".join(resultado["restricoes"]) + "."
     if estado == "explicacao":
-        alternativa = resultado["alternativa"]
-        caminhos = [
-            " E ".join(condicoes) if condicoes else "sem condições"
-            for condicoes in resultado["caminhos_de_negacao_possiveis"]
-        ]
-        mensagem = "Negado pelo modelo. Caminhos compatíveis com a negativa: "
-        mensagem += " OU ".join(f"({caminho})" for caminho in caminhos) + "."
+        alternativa = resultado.get("alternativa")
+        if resultado["caminhos_de_negacao_possiveis"] == [[]]:
+            mensagem = "Negado pelo modelo. A árvore classifica todos os pedidos válidos como negados."
+        else:
+            caminhos = [
+                " e ".join(condicoes)
+                for condicoes in resultado["caminhos_de_negacao_possiveis"]
+            ]
+            if len(caminhos) == 1 and not resultado["verificacao_incompleta"]:
+                mensagem = "Negado pelo modelo. A regra de negativa foi atendida: " + caminhos[0] + "."
+            else:
+                mensagem = "Negado pelo modelo. Com os dados informados, as regras de negativa compatíveis incluem: "
+                mensagem += " ou ".join(f"({caminho})" for caminho in caminhos) + "."
+        if resultado["verificacao_incompleta"]:
+            mensagem += " O Z3 não conseguiu verificar todos os caminhos."
+        if alternativa is None:
+            return mensagem
         if alternativa["estado"] == "sem_aprovacao":
             return mensagem + " Nenhuma alternativa aprovada foi encontrada no domínio."
         if alternativa["estado"] == "indeterminado":
@@ -373,9 +438,6 @@ def apresentar(modelo_llm, resultado):
             "Use apenas o resultado recebido. Não invente justificativas, dados ou decisões. "
             "Se ambas as classes forem possíveis, peça informações da lista campos, "
             "se houver. Em caso de incompatibilidade, explique as restrições recebidas. "
-            "Em explicacao, descreva os caminhos de negação compatíveis como alternativas "
-            "e apresente apenas as alterações e informações complementares verificadas "
-            "pelo Z3. Se a alternativa for sem_aprovacao ou indeterminado, diga isso. "
             "Em maximo, preserve exatamente o valor encontrado, em unidades monetárias. "
             "Se faltarem dados para otimização, solicite os campos indicados. "
             "A proporção do empréstimo sobre a renda é calculada pelo sistema e nunca deve ser solicitada. "

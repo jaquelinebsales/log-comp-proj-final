@@ -129,6 +129,7 @@ class Solicitacao(BaseModel):
     loan_grade: str | None = None
     loan_amnt: float | None = None
     loan_int_rate: float | None = None
+    loan_percent_income: float | None = None
     cb_person_default_on_file: str | None = None
     cb_person_cred_hist_length: float | None = None
 
@@ -170,9 +171,12 @@ class ConsultaCredito:
 
         for formula, descricao in self.restricoes:
             restringir(formula, descricao)
+        if "loan_percent_income" not in valores:
+            solver.add(
+                self.atributos["loan_percent_income"] * self.atributos["person_income"]
+                == self.atributos["loan_amnt"]
+            )
         for nome, dado in valores.items():
-            if nome == "loan_percent_income":
-                continue
             if nome in NUMERICAS and not math.isfinite(dado):
                 return solver, {"estado": "incompativel", "restricoes": [
                     f"{CAMPOS[nome]} deve ser um número finito"
@@ -336,7 +340,7 @@ class ConsultaCredito:
 
 
 def extrair(modelo_llm, consulta, texto, consulta_pendente):
-    contexto = {"campos": CAMPOS_DE_ENTRADA, "categorias": consulta.dominios}
+    contexto = {"campos": CAMPOS, "categorias": consulta.dominios}
     esquema = Solicitacao.model_json_schema()
     resposta = gerar_texto(
         modelo_llm,
@@ -360,7 +364,10 @@ def extrair(modelo_llm, consulta, texto, consulta_pendente):
             "O histórico de inadimplência e o grau de risco são campos distintos. "
             "Preencha loan_grade apenas quando a pessoa informar explicitamente o grau, "
             "como 'grau A'. "
-            "Ignore percentuais do empréstimo sobre a renda, pois o sistema calcula essa proporção. "
+            "Extraia em loan_percent_income a proporção do empréstimo sobre a renda anual "
+            "somente quando for informada explicitamente. Por exemplo, 'o empréstimo representa "
+            "15% da renda' significa loan_percent_income 0.15. Preserve a proporção informada "
+            "mesmo se parecer inconsistente. Não a calcule e não a confunda com juros. "
             "Se a categoria explícita estiver fora do domínio, preserve o valor informado "
             "para validação. Não estime renda, taxa ou grau de risco. "
             "Use explicacao também para motivos da negação e outra para assuntos fora do escopo. "
@@ -440,7 +447,7 @@ def apresentar(modelo_llm, resultado):
             "se houver. Em caso de incompatibilidade, explique as restrições recebidas. "
             "Em maximo, preserve exatamente o valor encontrado, em unidades monetárias. "
             "Se faltarem dados para otimização, solicite os campos indicados. "
-            "A proporção do empréstimo sobre a renda é calculada pelo sistema e nunca deve ser solicitada. "
+            "A proporção do empréstimo sobre a renda é opcional e nunca deve ser solicitada. "
             "Descrições dos atributos: " + json.dumps(CAMPOS, ensure_ascii=False)
         ),
         entrada=resultado,

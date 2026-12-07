@@ -65,11 +65,12 @@ Digite uma mensagem por vez. O programa mantém os atributos já informados para
 3. **Negativa e contrafactual.** Digite `/nova`, repita o perfil do primeiro exemplo e troque o valor solicitado para 30 mil. A negativa já vem acompanhada das condições da árvore que a explicam. Para ver também uma alternativa, digite “Por que foi negado e o que teria de mudar para ser aprovado?” O programa mostra os caminhos de negação compatíveis com os dados. Quando existe uma alternativa aprovada, o Z3 minimiza a quantidade de atributos independentes já informados que precisam mudar.
 4. **Otimização.** Na mesma sessão, digite “Qual o maior valor que posso solicitar mantendo meus demais dados?” O programa fixa os dados informados, pede os atributos da árvore que ainda faltarem e maximiza o valor em centavos. Com o perfil do primeiro exemplo, o máximo encontrado é **18.302,54**.
 5. **Proporção automática.** Digite `/nova` e depois “Minha renda anual é 60 mil e quero 9 mil.” O sistema usa a proporção calculada de 15% e pode pedir outros dados do perfil.
+6. **Proporção informada.** Para renda anual de 60 mil e empréstimo de 9 mil, informar que o empréstimo representa 15,5% da renda atende à tolerância. Informar 16% gera “Dados incompatíveis”.
 
 ## Domínios e interpretação
 
 - Os campos numéricos vão de zero até o maior valor observado após a limpeza. O valor solicitado começa no menor valor positivo observado.
-- A renda anual deve ser positiva. O Z3 calcula `loan_percent_income = loan_amnt / person_income` a partir da renda anual e do valor do empréstimo. Os juros são informados em pontos percentuais, como `8` para 8%, e a proporção calculada é expressa como fração, como `0,15` para 15%.
+- A renda anual deve ser positiva. O Z3 aceita uma diferença de até `0,005` (0,5 ponto percentual) entre a proporção informada e `loan_amnt / person_income`, inclusive nos dois limites. Quando a proporção é omitida ou o valor solicitado é otimizado, o sistema usa a razão calculada. Os juros são expressos em pontos percentuais, como `8` para 8%, e a proporção é expressa como fração, como `0,15` para 15%.
 - As categorias são as observadas no CSV. Exemplos incluem `RENT` (aluguel), `PERSONAL` (empréstimo pessoal), grau `A` e `N` (sem histórico de inadimplência).
 - Se ambas as classes forem satisfatíveis, a solicitação é indeterminada com os dados atuais. Se os dados forem incompatíveis, o Z3 identifica as restrições em conflito. Se o solver não concluir uma consulta, o terminal informa isso.
 

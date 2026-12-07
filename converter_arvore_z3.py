@@ -62,9 +62,15 @@ def restricoes_dominio(atributos, categorias, limites):
     valor = atributos["loan_amnt"]
     proporcao = atributos["loan_percent_income"]
     yield renda > 0, "a renda anual deve ser maior que zero para calcular a proporção"
+    tolerancia = z3.RealVal("0.005")
+    # Multiplicar pela renda positiva evita divisão entre variáveis no Z3.
     yield (
-        proporcao * renda == valor,
-        "a proporção calculada é o valor do empréstimo dividido pela renda anual",
+        (proporcao + tolerancia) * renda >= valor,
+        "a proporção informada está mais de 0,5 ponto percentual abaixo de valor do empréstimo ÷ renda anual",
+    )
+    yield (
+        (proporcao - tolerancia) * renda <= valor,
+        "a proporção informada está mais de 0,5 ponto percentual acima de valor do empréstimo ÷ renda anual",
     )
 
 

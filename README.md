@@ -74,12 +74,6 @@ Digite uma mensagem por vez. O programa mantém os atributos já informados para
 - As categorias são as observadas no CSV. Exemplos incluem `RENT` (aluguel), `PERSONAL` (empréstimo pessoal), grau `A` e `N` (sem histórico de inadimplência).
 - Se ambas as classes forem satisfatíveis, a solicitação é indeterminada com os dados atuais. Se os dados forem incompatíveis, o Z3 identifica as restrições em conflito. Se o solver não concluir uma consulta, o terminal informa isso.
 
-## Entrega e apresentação
-
-Inclua o código-fonte e o link do vídeo no YouTube. O vídeo pode ser não listado. Use os slides para mostrar a preparação dos dados e as métricas de teste, a conversão por folha, a integração com a LLM e as decisões de modelagem. Demonstre os quatro tipos de consulta no terminal.
-
-**Vídeo da apresentação** — link a incluir na entrega.
-
 ## Licença
 
 [MIT](LICENSE)

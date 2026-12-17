@@ -4,6 +4,8 @@ import argparse
 import json
 import math
 import os
+import re
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 from urllib.error import HTTPError, URLError
@@ -27,6 +29,7 @@ ENDERECO_OLLAMA = "http://127.0.0.1:11434/api/chat"
 CAMPOS_DE_ENTRADA = {
     nome: descricao for nome, descricao in CAMPOS.items() if nome != "loan_percent_income"
 }
+TOLERANCIA_PROPORCAO = "0.005"
 CATEGORIAS_EM_PORTUGUES = {
     "person_home_ownership": {
         "RENT": "aluguel", "OWN": "imóvel próprio", "MORTGAGE": "imóvel hipotecado",
@@ -134,6 +137,17 @@ class Solicitacao(BaseModel):
     cb_person_cred_hist_length: float | None = None
 
 
+def atualizar_sessao(valores, novos):
+    # Um percentual explícito continua válido ao completar um campo que faltava.
+    mudou_base = any(
+        nome in novos and nome in valores and novos[nome] != valores[nome]
+        for nome in ("loan_amnt", "person_income")
+    )
+    if mudou_base and "loan_percent_income" not in novos:
+        valores.pop("loan_percent_income", None)
+    valores.update(novos)
+
+
 class ConsultaCredito:
     def __init__(self, modelo):
         self.atributos, self.alvo, self.regras = converter_arvore(modelo)
@@ -171,16 +185,22 @@ class ConsultaCredito:
 
         for formula, descricao in self.restricoes:
             restringir(formula, descricao)
-        if "loan_percent_income" not in valores:
-            solver.add(
-                self.atributos["loan_percent_income"] * self.atributos["person_income"]
-                == self.atributos["loan_amnt"]
-            )
         for nome, dado in valores.items():
             if nome in NUMERICAS and not math.isfinite(dado):
                 return solver, {"estado": "incompativel", "restricoes": [
                     f"{CAMPOS[nome]} deve ser um número finito"
                 ]}
+            if nome == "loan_percent_income":
+                # O valor declarado só valida a entrada. A árvore sempre usa a razão exata.
+                calculada = self.atributos[nome]
+                declarada = self.termo(nome, dado)
+                restringir(
+                    z3.And(declarada >= 0,
+                           z3.Abs(declarada - calculada) <= z3.RealVal(TOLERANCIA_PROPORCAO)),
+                    f"A proporção informada ({dado}) deve ser não negativa e diferir em no máximo "
+                    "0,5 ponto percentual do valor solicitado dividido pela renda anual",
+                )
+                continue
             restringir(
                 self.atributos[nome] == self.termo(nome, dado),
                 f"{CAMPOS[nome]} informado: {dado}",
@@ -259,11 +279,20 @@ class ConsultaCredito:
         if erro:
             return erro
         solver.add(self.alvo == 0)
-        mudancas = [
-            self.atributos[nome] != self.termo(nome, dado)
+        originais = {
+            nome: self.termo(nome, dado)
             for nome, dado in valores.items()
             if nome != "loan_percent_income"
-        ]
+        }
+        mudancas = [self.atributos[nome] != v for nome, v in originais.items()]
+        # As sugestões devem poder ser digitadas novamente no terminal.
+        for nome in NUMERICAS:
+            if nome != "loan_percent_income":
+                escala = 1 if nome in ("person_age", "cb_person_cred_hist_length") else 100
+                representavel = z3.IsInt(self.atributos[nome] * escala)
+                if nome in originais:
+                    representavel = z3.Or(self.atributos[nome] == originais[nome], representavel)
+                solver.add(representavel)
         for limite in range(len(mudancas) + 1):
             condicao = z3.AtMost(*mudancas, limite) if mudancas else z3.BoolVal(True)
             estado = solver.check(condicao)
@@ -272,14 +301,17 @@ class ConsultaCredito:
             if estado == z3.unknown:
                 return {"estado": "indeterminado"}
 
-            modelo = solver.model()
+            modelo = self.alternativa_proxima(solver, condicao, originais)
             alteracoes = {}
             complementos = {}
             relevantes = self.campos_relevantes()
             for nome in CAMPOS_DE_ENTRADA:
                 atributo = self.atributos[nome]
                 novo = modelo.eval(atributo, model_completion=True)
-                exibicao = novo.as_string() if z3.is_string_value(novo) else str(novo)
+                if z3.is_string_value(novo):
+                    exibicao = novo.as_string()
+                else:
+                    exibicao = format(Decimal(novo.numerator_as_long()) / novo.denominator_as_long(), "f")
                 if nome in valores:
                     if not z3.is_true(z3.simplify(novo == self.termo(nome, valores[nome]))):
                         alteracoes[CAMPOS[nome]] = exibicao
@@ -287,6 +319,53 @@ class ConsultaCredito:
                     complementos[CAMPOS[nome]] = exibicao
             return {"estado": "aprovada", "alteracoes": alteracoes, "complementos": complementos}
         return {"estado": "sem_aprovacao"}
+
+    def alternativa_proxima(self, solver, limite, originais):
+        """Entre soluções com o mínimo de alterações, prioriza reduzir só o pedido."""
+        melhor = solver.model()
+        valor = self.atributos["loan_amnt"]
+        if "loan_amnt" in originais:
+            fixos = [self.atributos[n] == v for n, v in originais.items() if n != "loan_amnt"]
+            reducao = z3.And(limite, valor < originais["loan_amnt"], *fixos)
+            if solver.check(reducao) == z3.sat:
+                melhor = solver.model()
+                # Busca binária sobre a existência de uma aprovação acima de um piso.
+                inferior = 0
+                superior = int(originais["loan_amnt"].as_fraction() * 100)
+                while inferior < superior:
+                    meio = (inferior + superior + 1) // 2
+                    estado = solver.check(reducao, valor * 100 >= meio)
+                    if estado == z3.unknown:
+                        break
+                    if estado == z3.sat:
+                        melhor = solver.model()
+                        inferior = meio
+                    else:
+                        superior = meio - 1
+                return melhor
+
+        # Se só reduzir o valor não basta, limite a maior variação relativa
+        # de cada dado numérico, sem fixar um teto arbitrário para a renda.
+        distancias = [
+            z3.Abs(self.atributos[n] - v) / z3.If(v > 1, v, 1)
+            for n, v in originais.items() if n in NUMERICAS
+        ]
+        if distancias:
+            teto = max(melhor.eval(d).as_fraction() for d in distancias)
+            piso = 0
+            for _ in range(20):
+                if not teto:
+                    break
+                meio = (piso + teto) / 2
+                estado = solver.check(limite, *[d <= z3.RealVal(str(meio)) for d in distancias])
+                if estado == z3.unknown:
+                    break
+                if estado == z3.sat:
+                    melhor = solver.model()
+                    teto = meio
+                else:
+                    piso = meio
+        return melhor
 
     def otimizar(self, valores):
         _, erro = self.preparar(valores)
@@ -424,7 +503,7 @@ def resultado_oficial(resultado):
         mensagem += " O Z3 encontrou uma alternativa aprovada."
         for chave, rotulo in (("alteracoes", "Altere"), ("complementos", "Complete com")):
             if alternativa[chave]:
-                sugestoes = [f"{nome} = {valor}" for nome, valor in alternativa[chave].items()]
+                sugestoes = [f"{nome} = {valor.replace('.', ',')}" for nome, valor in alternativa[chave].items()]
                 mensagem += f" {rotulo} " + ", ".join(sugestoes) + "."
         return mensagem
     if estado == "sem_aprovacao":
@@ -437,21 +516,46 @@ def resultado_oficial(resultado):
 
 
 def apresentar(modelo_llm, resultado):
-    return gerar_texto(
+    oficial = resultado_oficial(resultado)
+    estado = resultado["estado"]
+    orientacao = {
+        "maximo": "Diga apenas o maior valor que pode ser solicitado, em uma frase.",
+        "incompativel": "Explique o conflito e peça a correção. Não emita uma decisão de crédito.",
+        "dados_insuficientes": "Peça todos os dados da lista para concluir a análise.",
+        "dados_para_otimizacao": "Peça todos os dados da lista para calcular o maior valor.",
+        "decisao": "Informe apenas a decisão do modelo, em uma frase.",
+        "explicacao": "Explique a negativa usando somente as condições indicadas.",
+    }.get(estado, "Informe somente o resultado da consulta.")
+    if "alternativa" in resultado:
+        orientacao += " Relate também o resultado da busca por uma alternativa."
+    texto = gerar_texto(
         modelo_llm,
         instrucoes=(
-            "Apresente em português o resultado do Z3 em até três frases. "
-            "A classe 0 significa aprovação pelo modelo e 1 significa negação. "
-            "Use apenas o resultado recebido. Não invente justificativas, dados ou decisões. "
-            "Se ambas as classes forem possíveis, peça informações da lista campos, "
-            "se houver. Em caso de incompatibilidade, explique as restrições recebidas. "
-            "Em maximo, preserve exatamente o valor encontrado, em unidades monetárias. "
-            "Se faltarem dados para otimização, solicite os campos indicados. "
-            "A proporção do empréstimo sobre a renda é opcional e nunca deve ser solicitada. "
-            "Descrições dos atributos: " + json.dumps(CAMPOS, ensure_ascii=False)
+            "Reformule a mensagem oficial em português para a pessoa que pediu o empréstimo. "
+            "Use até três frases. Preserve a decisão, todas as condições, os valores exatos e "
+            "a lista completa de dados solicitados. Não acrescente hipóteses ou julgamentos. "
+            + orientacao
         ),
-        entrada=resultado,
+        entrada={"estado": estado, "mensagem_oficial": oficial},
     )
+    # A LLM pode trocar os separadores decimais. Só exiba números do resultado oficial.
+    padrao = r"(?<!\w)\d+(?:[.,]\d+)*"
+    numeros = re.findall(padrao, oficial)
+
+    def conferir_numero(match):
+        numero = match.group()
+        if numero in numeros:
+            return numero
+        candidatos = {n for n in numeros if re.sub(r"[.,]", "", n) == re.sub(r"[.,]", "", numero)}
+        if len(candidatos) != 1:
+            raise ErroOllama("A resposta contém números que divergem do resultado oficial.")
+        return candidatos.pop()
+
+    texto = re.sub(padrao, conferir_numero, texto)
+    if estado == "maximo" and (resultado["valor"] not in texto or
+                              re.search(r"negad|recusad|inconsist|incompat", texto, re.I)):
+        raise ErroOllama("A apresentação divergiu do valor máximo aprovado pelo Z3.")
+    return texto
 
 
 def main():
@@ -492,17 +596,15 @@ def main():
                 print("Você pode pedir uma análise, uma explicação ou o maior valor aprovado.")
                 continue
             novos = solicitacao.model_dump(exclude={"intencao"}, exclude_none=True)
-            valores.update(novos)
+            atualizar_sessao(valores, novos)
             resultado = acoes[solicitacao.intencao](valores)
             pendente = solicitacao.intencao if resultado["estado"] in {
                 "dados_insuficientes", "dados_para_otimizacao", "incompativel"
             } else None
             print(resultado_oficial(resultado))
-            if pendente is not None or resultado["estado"] in {"explicacao", "maximo"}:
-                continue
             try:
                 explicacao = apresentar(args.modelo_llm, resultado)
-                print(explicacao)
+                print(f"LLM: {explicacao}")
             except ErroOllama as erro:
                 print(f"Apresentação pela LLM indisponível. {erro}")
     except (EOFError, KeyboardInterrupt):

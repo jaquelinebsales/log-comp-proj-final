@@ -7,3 +7,6 @@ __pycache__/
 /credit_risk_dataset.csv
 *.joblib
 /regras_credito.smt2
+
+# Jupyter
+.ipynb_checkpoints/

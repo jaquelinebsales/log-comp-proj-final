@@ -2,6 +2,8 @@
 
 Trabalho prático de Lógica para Computação. O terminal aceita perguntas em português. A LLM extrai os dados e redige uma resposta, enquanto o Z3 determina o resultado a partir de uma árvore de decisão treinada com o Credit Risk Dataset. Neste projeto, `loan_status = 0` representa aprovação pelo modelo e `loan_status = 1` representa negação.
 
+A pasta [`notebook_teste/`](notebook_teste/) contém um [notebook Jupyter](notebook_teste/exemplos_loan.ipynb) que reproduz os quatro cenários do trabalho e testa a consistência da proporção entre o empréstimo e a renda anual. O [guia de execução](notebook_teste/README.md) explica como instalar as dependências e rodar os exemplos com dados já extraídos ou com o Qwen ao vivo via Ollama.
+
 ## 1. Prepare o ambiente
 
 Execute os comandos na raiz do repositório, em Bash, com Python 3.10 ou superior.

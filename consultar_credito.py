@@ -30,6 +30,7 @@ CAMPOS_DE_ENTRADA = {
     nome: descricao for nome, descricao in CAMPOS.items() if nome != "loan_percent_income"
 }
 TOLERANCIA_PROPORCAO = "0.005"
+RAZAO_EMPRESTIMO = "valor solicitado dividido pela renda anual"
 CATEGORIAS_EM_PORTUGUES = {
     "person_home_ownership": {
         "RENT": "aluguel", "OWN": "imóvel próprio", "MORTGAGE": "imóvel hipotecado",
@@ -71,6 +72,7 @@ def descrever_condicao(condicao):
 
     unidade = ""
     if nome == "loan_percent_income":
+        campo = f"proporção ({RAZAO_EMPRESTIMO})"
         direita = z3.simplify(direita * 100)
         unidade = "%"
     decimal = direita.as_decimal(8)
@@ -470,7 +472,7 @@ def resultado_oficial(resultado):
     if estado == "decisao":
         return "Aprovado pelo modelo." if resultado["classe"] == 0 else "Negado pelo modelo."
     if estado == "dados_insuficientes":
-        mensagem = "Aprovação e negação são possíveis com os dados fornecidos."
+        mensagem = "Ainda faltam informações para concluir a análise do pedido."
         if resultado["campos"]:
             mensagem += " Para complementar, informe " + ", ".join(resultado["campos"]) + "."
         return mensagem
@@ -521,13 +523,21 @@ def apresentar(modelo_llm, resultado):
     orientacao = {
         "maximo": "Diga apenas o maior valor que pode ser solicitado, em uma frase.",
         "incompativel": "Explique o conflito e peça a correção. Não emita uma decisão de crédito.",
-        "dados_insuficientes": "Peça todos os dados da lista para concluir a análise.",
+        "dados_insuficientes": (
+            "A análise está pendente. Peça todos os dados da lista para concluir a análise. "
+            "Não anuncie decisão nem mencione aprovação ou negativa."
+        ),
         "dados_para_otimizacao": "Peça todos os dados da lista para calcular o maior valor.",
         "decisao": "Informe apenas a decisão do modelo, em uma frase.",
         "explicacao": "Explique a negativa usando somente as condições indicadas.",
     }.get(estado, "Informe somente o resultado da consulta.")
     if "alternativa" in resultado:
         orientacao += " Relate também o resultado da busca por uma alternativa."
+    campos = resultado.get("campos", [])
+    if campos:
+        orientacao += " Copie a lista completa, sem abreviar nem omitir nomes de campos."
+    if RAZAO_EMPRESTIMO in oficial:
+        orientacao += f' Preserve literalmente a expressão "{RAZAO_EMPRESTIMO}".'
     texto = gerar_texto(
         modelo_llm,
         instrucoes=(
@@ -538,6 +548,22 @@ def apresentar(modelo_llm, resultado):
         ),
         entrada={"estado": estado, "mensagem_oficial": oficial},
     )
+    # Uma consulta pendente ainda não tem uma decisão de crédito.
+    if estado in {"dados_insuficientes", "dados_para_otimizacao"} and re.search(
+        r"\b(?:aprov\w*|negad\w*|negativ\w*|negação|recus\w*|reprov\w*|indefer\w*|deferid\w*)\b",
+        texto, re.IGNORECASE,
+    ):
+        return oficial
+
+    # O pedido de complemento precisa cobrir todos os campos indicados pelo Z3.
+    texto_normalizado = " ".join(texto.casefold().split())
+    if any(campo.casefold() not in texto_normalizado for campo in campos):
+        return oficial
+
+    # A conferência dos números sozinha não detecta uma divisão invertida.
+    if RAZAO_EMPRESTIMO in oficial and RAZAO_EMPRESTIMO not in texto_normalizado:
+        return oficial
+
     # A LLM pode trocar os separadores decimais. Só exiba números do resultado oficial.
     padrao = r"(?<!\w)\d+(?:[.,]\d+)*"
     numeros = re.findall(padrao, oficial)

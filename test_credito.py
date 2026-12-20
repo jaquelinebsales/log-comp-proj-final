@@ -94,6 +94,38 @@ class TestCredito(unittest.TestCase):
             dados[nome] = float(valor) if nome in app.NUMERICAS else valor
         self.assertEqual(self.q.consultar(dados)["classe"], 0)
 
+    def test_pendencia_nao_anuncia_decisao(self):
+        r = self.q.consultar(dict(person_age=28, loan_amnt=20000, loan_intent="EDUCATION"))
+        for resposta in ("Sua mensagem foi aprovada e negada.", "Seu crédito foi aprovado.",
+                         "Pedido recusado. Informe a renda anual."):
+            with self.subTest(resposta=resposta), patch.object(app, "gerar_texto", return_value=resposta):
+                texto = app.apresentar("teste", r)
+                self.assertEqual(texto, app.resultado_oficial(r))
+                self.assertIn("Ainda faltam informações", texto)
+
+    def test_apresentacao_preserva_ordem_da_divisao(self):
+        resultado = self.q.explicar(dict(PERFIL, loan_amnt=30000))
+        oficial = app.resultado_oficial(resultado)
+        self.assertIn("valor solicitado dividido pela renda anual", oficial)
+        invertido = oficial.replace(app.RAZAO_EMPRESTIMO, "renda anual dividida pelo valor solicitado")
+        with patch.object(app, "gerar_texto", return_value=invertido):
+            texto = app.apresentar("teste", resultado)
+        self.assertEqual(texto, oficial)
+        self.assertIn("18302,54", texto)
+
+    def test_pendencia_preserva_todos_os_campos(self):
+        perfil = dict(person_income=60000, loan_amnt=9000, loan_percent_income=.15)
+        for r in (self.q.consultar(perfil), self.q.otimizar(perfil)):
+            self.assertIn("taxa de juros em pontos percentuais", r["campos"])
+            for omitido in r["campos"]:
+                parcial = "Informe " + ", ".join(c for c in r["campos"] if c != omitido)
+                with self.subTest(estado=r["estado"], omitido=omitido), \
+                        patch.object(app, "gerar_texto", return_value=parcial):
+                    self.assertEqual(app.apresentar("teste", r), app.resultado_oficial(r))
+            completa = "Por favor, informe " + ", ".join(r["campos"]) + "."
+            with patch.object(app, "gerar_texto", return_value=completa):
+                self.assertEqual(app.apresentar("teste", r), completa)
+
     def test_apresentacao_preserva_maximo_do_z3(self):
         resultado = {"estado": "maximo", "valor": "18302,54"}
         with patch.object(app, "gerar_texto", return_value="O máximo é 18,302,54."):

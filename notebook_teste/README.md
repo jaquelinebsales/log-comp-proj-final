@@ -72,7 +72,7 @@ Escolha o kernel Python da `.venv`. Use **Run → Run All Cells** ou **Shift + E
 
 ### Modo padrão
 
-Mantenha `AO_VIVO = False` na primeira célula de código. O notebook usa as extrações do Qwen salvas anteriormente e executa as consultas ao Z3. Esse modo funciona sem Ollama.
+Mantenha `AO_VIVO = False` na primeira célula de código. O notebook usa extrações anteriores do Qwen e os dados esperados do complemento de B para consultar o Z3. Esse modo funciona sem Ollama.
 
 ### Modo ao vivo com o Qwen
 
@@ -95,6 +95,6 @@ Mude para `AO_VIVO = True` na primeira célula de código, reinicie o kernel e e
 
 ## Como conferir o resultado
 
-No modo padrão, o cenário A termina com aprovação após o complemento, B pede dados adicionais, C testa uma alteração que reverte a negativa e D encontra o limite de 18.302,54 para o perfil completado. A última célula de código confirma os quatro cenários e os limites de tolerância.
+No modo padrão, o cenário A termina com aprovação após o complemento, B pede dados adicionais e confirma o baixo risco após a segunda mensagem, C testa uma alteração que reverte a negativa e D encontra o limite de 18.302,54 para o perfil completado. A última célula de código confirma os quatro cenários e os limites de tolerância.
 
 Se aparecer um erro de importação, execute `import sys; print(sys.executable)` em uma célula e confirme que o caminho aponta para a `.venv` do projeto. Se o CSV não for encontrado, confira o nome e a localização do arquivo na raiz.
